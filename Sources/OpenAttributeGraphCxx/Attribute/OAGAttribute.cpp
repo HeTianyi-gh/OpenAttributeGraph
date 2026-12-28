@@ -9,6 +9,7 @@
 #include <OpenAttributeGraphCxx/Graph/Graph.hpp>
 #include <OpenAttributeGraphCxx/Misc/assert.hpp>
 #include <OpenAttributeGraphCxx/Runtime/metadata.hpp>
+#include <Utilities/find_in_both.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
@@ -275,14 +276,17 @@ ReadKey read_key(OAGAttribute attribute) {
     return key;
 }
 
-// Called with attributeLock held.
+// Called with attributeLock held. A record is in the list of its input and in the inputs of its owner. Either can be
+// long: many rules read one attribute, and one rule reads many.
 ObservedGeneration *findOrAddObserver(StoredAttribute *input, StoredAttribute *owner, OAGAttribute readAs) {
     const ReadKey key = read_key(readAs);
-    auto **cursor = &input->observers;
-    while (*cursor != nullptr && ((*cursor)->owner != owner->id || !((*cursor)->key == key))) {
-        cursor = &(*cursor)->next;
-    }
+    auto *found = util::find_in_both(
+        input->observers, owner->inputs,
+        [&](const ObservedGeneration &node) { return node.owner == owner->id && node.key == key; },
+        [&](const auto &record) { return record.first == input && record.second->key == key; });
+    auto **cursor = &found;
     if (*cursor == nullptr) {
+        for (cursor = &input->observers; *cursor != nullptr;) cursor = &(*cursor)->next;
         *cursor = new ObservedGeneration{owner->id, readAs, key, nullptr};
         owner->inputs.emplace_back(input, *cursor);
     }
